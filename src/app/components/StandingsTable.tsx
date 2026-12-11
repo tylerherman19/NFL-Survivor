@@ -1,8 +1,10 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { NFL_TEAM_NAMES, type StandingRow } from '@/types'
 import TeamChip from './TeamChip'
+
+const ELIMINATED_PREVIEW = 3
 
 type SortMode = 'alphabetical' | 'team'
 
@@ -36,12 +38,17 @@ export default function StandingsTable({
   elimRows: StandingRow[]
   weekNumber: number | null
 }) {
+  const standingsRef = useRef<HTMLDivElement>(null)
+  const [showAllEliminated, setShowAllEliminated] = useState(false)
   const [sortMode, setSortMode] = useState<SortMode>('alphabetical')
   const sortedAliveRows = useMemo(
     () => aliveRows.slice().sort(sortMode === 'team' ? byTeamThenName : byName),
     [aliveRows, sortMode]
   )
   const sortedElimRows = useMemo(() => elimRows.slice().sort(byName), [elimRows])
+
+  const hiddenCount = sortedElimRows.length - ELIMINATED_PREVIEW
+  const visibleElimRows = showAllEliminated ? sortedElimRows : sortedElimRows.slice(0, ELIMINATED_PREVIEW)
 
   return (
     <>
@@ -68,7 +75,7 @@ export default function StandingsTable({
         </div>
       </div>
 
-      <div className="card overflow-hidden">
+      <div ref={standingsRef} className="card overflow-hidden">
         <table className="w-full text-sm">
           <thead>
             <tr style={{ background: 'var(--surface-sunken)' }}>
@@ -110,7 +117,7 @@ export default function StandingsTable({
                 </td>
               </tr>
             )}
-            {sortedElimRows.map((row) => (
+            {visibleElimRows.map((row) => (
               <tr key={row.player_id} className="border-t" style={{ borderColor: 'var(--border)', opacity: 0.65 }}>
                 <td className="py-2.5 pl-4 text-sm" style={{ color: 'var(--muted)', textDecoration: 'line-through' }}>{row.full_name}</td>
                 <td className="py-2.5 px-4 hidden sm:table-cell">
@@ -123,6 +130,23 @@ export default function StandingsTable({
             ))}
           </tbody>
         </table>
+        {hiddenCount > 0 && (
+          <button
+            type="button"
+            aria-expanded={showAllEliminated}
+            onClick={() => {
+              if (showAllEliminated) {
+                requestAnimationFrame(() => standingsRef.current?.scrollIntoView({ block: 'nearest' }))
+              }
+              setShowAllEliminated(!showAllEliminated)
+            }}
+            className="row-hover w-full border-t px-4 py-3 text-sm font-bold cursor-pointer"
+            style={{ borderColor: 'var(--border)', color: 'var(--dark)' }}
+          >
+            {showAllEliminated ? 'Show less' : `Show more (${hiddenCount})`}
+            <span className="sr-only"> eliminated players</span>
+          </button>
+        )}
       </div>
     </>
   )
