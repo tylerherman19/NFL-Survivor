@@ -47,6 +47,14 @@
   --burn-5: #8f2e21;
 }
 
+/* Nothing on the page should ever scroll sideways on a phone. Hover readouts
+   sit outside their cells, so clip rather than let them widen the page.
+   clip (not hidden) keeps position: sticky working. */
+html,
+body {
+  overflow-x: clip;
+}
+
 body {
   background: var(--cream);
   color: var(--dark);
@@ -238,13 +246,14 @@ body {
    tooltip layer carries no JS. */
 .hint { position: relative; }
 .hint > .hint-body {
+  /* display: none while hidden, so a readout that hangs past the screen
+     edge never widens the page on a phone. */
+  display: none;
   position: absolute;
   bottom: calc(100% + 7px);
   left: 50%;
-  transform: translateX(-50%) translateY(3px);
-  opacity: 0;
+  transform: translateX(-50%);
   pointer-events: none;
-  transition: opacity 0.12s ease, transform 0.12s ease;
   background: var(--dark);
   color: #fff;
   font-size: 11px;
@@ -253,17 +262,27 @@ body {
   letter-spacing: 0.01em;
   padding: 6px 9px;
   border-radius: 6px;
-  white-space: nowrap;
+  width: max-content;
+  max-width: min(240px, calc(100vw - 24px));
   z-index: 20;
   box-shadow: var(--shadow-md);
 }
 .hint:hover > .hint-body,
 .hint:focus-visible > .hint-body {
-  opacity: 1;
-  transform: translateX(-50%) translateY(0);
+  display: block;
 }
-@media (prefers-reduced-motion: reduce) {
-  .hint > .hint-body { transition: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .hint:hover > .hint-body,
+  .hint:focus-visible > .hint-body {
+    transition: opacity 0.12s ease, transform 0.12s ease;
+  }
+  @starting-style {
+    .hint:hover > .hint-body,
+    .hint:focus-visible > .hint-body {
+      opacity: 0;
+      transform: translateX(-50%) translateY(3px);
+    }
+  }
 }
 
 /* Bar marks: 4px rounded end at the data side, square against the baseline. */
