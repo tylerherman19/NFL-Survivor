@@ -6,6 +6,9 @@ import TeamChip from './TeamChip'
 
 type SortMode = 'alphabetical' | 'team'
 
+// Eliminated players shown before "Show all". Most recent eliminations first.
+const ELIM_PREVIEW = 5
+
 function byName(a: StandingRow, b: StandingRow): number {
   return a.full_name.localeCompare(b.full_name, undefined, { sensitivity: 'base' })
 }
@@ -27,6 +30,10 @@ function byTeamThenName(a: StandingRow, b: StandingRow): number {
   return byName(a, b)
 }
 
+function byRecentElimination(a: StandingRow, b: StandingRow): number {
+  return (b.elimination_week ?? 0) - (a.elimination_week ?? 0) || byName(a, b)
+}
+
 export default function StandingsTable({
   aliveRows,
   elimRows,
@@ -41,7 +48,9 @@ export default function StandingsTable({
     () => aliveRows.slice().sort(sortMode === 'team' ? byTeamThenName : byName),
     [aliveRows, sortMode]
   )
-  const sortedElimRows = useMemo(() => elimRows.slice().sort(byName), [elimRows])
+  const sortedElimRows = useMemo(() => elimRows.slice().sort(byRecentElimination), [elimRows])
+  const [showAllElim, setShowAllElim] = useState(false)
+  const shownElimRows = showAllElim ? sortedElimRows : sortedElimRows.slice(0, ELIM_PREVIEW)
 
   return (
     <>
@@ -110,7 +119,7 @@ export default function StandingsTable({
                 </td>
               </tr>
             )}
-            {sortedElimRows.map((row) => (
+            {shownElimRows.map((row) => (
               <tr key={row.player_id} className="border-t" style={{ borderColor: 'var(--border)', opacity: 0.65 }}>
                 <td className="py-2.5 pl-4 text-sm" style={{ color: 'var(--muted)', textDecoration: 'line-through' }}>{row.full_name}</td>
                 <td className="py-2.5 px-4 hidden sm:table-cell">
@@ -121,6 +130,21 @@ export default function StandingsTable({
                 </td>
               </tr>
             ))}
+            {sortedElimRows.length > ELIM_PREVIEW && (
+              <tr className="border-t" style={{ borderColor: 'var(--border)' }}>
+                <td colSpan={3} className="py-2.5 text-center">
+                  <button
+                    type="button"
+                    aria-expanded={showAllElim}
+                    onClick={() => setShowAllElim((v) => !v)}
+                    className="rounded-full border px-4 py-2 text-xs font-bold tracking-wider uppercase transition-colors hover:bg-white"
+                    style={{ borderColor: 'var(--border-strong)', background: 'var(--surface)', color: 'var(--ink)' }}
+                  >
+                    {showAllElim ? 'Show fewer' : `Show all ${sortedElimRows.length} eliminated`}
+                  </button>
+                </td>
+              </tr>
+            )}
           </tbody>
         </table>
       </div>

@@ -4,6 +4,8 @@
 //
 //   UI_DEMO=1  → mid-week: Thursday pick public, Sunday cutoff still ahead
 //   UI_DEMO=2  → Sunday cutoff passed: every pick public, games ungraded
+//   UI_DEMO=3  → mode 1, cut down to the final two
+//   UI_DEMO=4  → mode 1, cut down to a single champion
 //
 // Delete this file (and its two call sites in src/app/page.tsx) before committing.
 
@@ -81,7 +83,9 @@ export interface DemoSet {
   }[]
 }
 
-export function buildDemoData(mode: '1' | '2'): DemoSet {
+export function buildDemoData(mode: '1' | '2' | '3' | '4'): DemoSet {
+  if (mode === '3' || mode === '4') return cutDown(buildDemoData('1'), mode === '3' ? 2 : 1)
+
   const rand = rng(20260827)
   const now = new Date()
 
@@ -266,4 +270,18 @@ export function buildDemoData(mode: '1' | '2'): DemoSet {
   }
 
   return { weeks, players, picks, games }
+}
+
+// Keep the first `keep` alive players alive and eliminate everyone else, for
+// rendering the end-of-pool states.
+function cutDown(set: DemoSet, keep: number): DemoSet {
+  let kept = 0
+  for (const p of set.players) {
+    if (p.status !== 'alive') continue
+    if (kept < keep) { kept++; continue }
+    p.status = 'eliminated'
+    p.elimination_week = CURRENT_WEEK - 1
+    p.elimination_reason = `Week ${CURRENT_WEEK - 1}: picked a loser`
+  }
+  return set
 }
