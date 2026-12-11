@@ -1,12 +1,14 @@
 import Link from 'next/link'
 import type { StandingRow, TeamStat, Week } from '@/types'
 import { computeInsights } from '@/lib/insights'
+import type { FinalTwoModule, FinalTwoScheduleGame } from '@/lib/finalTwo'
 import Countdown from './components/Countdown'
 import LiveTicker from './components/LiveTicker'
 import SiteHeader from './components/SiteHeader'
 import StandingsTable from './components/StandingsTable'
 import TeamChip from './components/TeamChip'
 import { BurnMap, ExposureFigure, Story } from './components/insights'
+import { HeadToHead, WhatsLeft } from './components/FinalTwo'
 
 // Cache the server render for 60 seconds — serves ~1k concurrent users from CDN
 // without hitting Supabase 1k times simultaneously. Pick deadline countdown
@@ -33,7 +35,7 @@ async function getDashboardData() {
     // deployed environment to put fabricated standings in front of real
     // players, whatever the env vars say.
     const demoMode = process.env.NODE_ENV !== 'production' ? process.env.UI_DEMO : undefined
-    if (demoMode === '1' || demoMode === '2') {
+    if (demoMode === '1' || demoMode === '2' || demoMode === '3' || demoMode === '4') {
       const { buildDemoData } = await import('@/lib/demoData')
       const demo = buildDemoData(demoMode)
       allWeeks = demo.weeks
@@ -98,6 +100,8 @@ async function getDashboardData() {
     let nextDeadline: string | null = null
     let nextDeadlineFormatted: string | null = null
     let picksRevealed = false
+    const { getEffectiveNow } = await import('@/lib/testMode')
+    const now = await getEffectiveNow()
 
     if (week) {
       // Filter picks for current week from allPicks
@@ -113,8 +117,6 @@ async function getDashboardData() {
       // Filter games for current week from allGames
       const gamesData = (allGames || []).filter((g: { week_id: string }) => g.week_id === week.id)
       if (gamesData) {
-        const { getEffectiveNow } = await import('@/lib/testMode')
-        const now = await getEffectiveNow()
         const sundayDeadline = getWeekSundayDeadline(gamesData)
         if (sundayDeadline && sundayDeadline > now) {
           nextDeadline = sundayDeadline.toISOString()
@@ -207,6 +209,25 @@ async function getDashboardData() {
       potSize,
     })
 
+    // Final two: head-to-head over what each finalist can still pick. Hidden
+    // again once one of them wins (the champion banner takes over).
+    let finalTwo: FinalTwoModule | null = null
+    if (alive.length === 2 && week) {
+      try {
+        finalTwo = await buildFinalTwo({
+          alive: alive as { id: string; full_name: string }[],
+          week,
+          seasonWeeks,
+          seasonPicks,
+          allGames: allGames || [],
+          revealedPicks,
+          now,
+        })
+      } catch {
+        finalTwo = null
+      }
+    }
+
     return {
       week: week as Week | null,
       standings,
@@ -222,6 +243,7 @@ async function getDashboardData() {
       picksMade,
       picksPending,
       insights,
+      finalTwo,
     }
   } catch {
     return null
@@ -325,67 +347,76 @@ export default async function DashboardPage() {
             />
           </Section>
 
-          {/* ---- The season so far ---- */}
-          {insights?.scarcity && (
-            <div className="pt-12">
-              <hr className="story-rule" />
-              <p className="eyebrow mt-4">The season so far</p>
-            </div>
-          )}
-
-          {insights?.scarcity && (
-            <Story
-              kicker="What's left on the board"
-              method="Counts cover surviving entries only. A team is spent for a player the moment their pick on it locks — you can't pick the same team twice all season."
-            >
-              <BurnMap data={insights.scarcity} />
-            </Story>
-          )}
-
-          {/* Team ledger — how each team has actually treated the people who picked it */}
-          {data.teamStats.length > 0 && (
-            <Section title="Team ledger">
-              <div className="card overflow-hidden">
-                {/* Every cell carries its own horizontal padding: .eyebrow's 0.18em
-                    tracking makes these headers wide enough that with no gap they
-                    ran together into one "TEAM TIMES PICKED WIN RATE ELIMINATIONS"
-                    string on a phone. Short labels keep four tracked columns inside
-                    a 390px viewport, and the numeric columns are right-aligned so
-                    the figures sit under their own header instead of hugging the
-                    column to their left. */}
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr style={{ background: 'var(--surface-sunken)' }}>
-                      <th className="py-2.5 pl-4 pr-3 text-left eyebrow">Team</th>
-                      <th className="py-2.5 px-3 text-right eyebrow whitespace-nowrap">Picks</th>
-                      <th className="py-2.5 px-3 text-right eyebrow whitespace-nowrap">Win Rate</th>
-                      <th className="py-2.5 pl-3 pr-4 text-right eyebrow whitespace-nowrap">Outs</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {data.teamStats.map((stat) => (
-                      <tr key={stat.team} className="row-hover border-t" style={{ borderColor: 'var(--border)' }}>
-                        <td className="py-2.5 pl-4 pr-3"><TeamChip team={stat.team} showName size={18} /></td>
-                        <td className="py-2.5 px-3 text-right tnum" style={{ color: 'var(--dark)' }}>{stat.times_picked}</td>
-                        <td className="py-2.5 px-3">
-                          <div className="flex items-center justify-end gap-2">
-                            <div className="w-16 rounded-full overflow-hidden hidden sm:block" style={{ background: 'var(--surface-sunken)', height: 6 }}>
-                              <div className="h-full rounded-full" style={{ width: `${stat.win_rate * 100}%`, background: stat.win_rate >= 0.6 ? 'var(--green)' : stat.win_rate >= 0.4 ? 'var(--dark)' : 'var(--red)' }} />
-                            </div>
-                            <span className="font-semibold tnum" style={{ color: stat.win_rate >= 0.6 ? 'var(--green)' : stat.win_rate >= 0.4 ? 'var(--dark)' : 'var(--red)' }}>
-                              {(stat.win_rate * 100).toFixed(0)}%
-                            </span>
-                          </div>
-                        </td>
-                        <td className="py-2.5 pl-3 pr-4 text-right tnum" style={{ color: 'var(--dark)' }}>{stat.eliminations_caused}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+          {data.finalTwo ? (
+            <>
+              <WhatsLeft data={data.finalTwo} />
+              <HeadToHead data={data.finalTwo} />
+            </>
+          ) : data.aliveCount > 2 ? (
+            <>
+            {/* ---- The season so far ---- */}
+            {insights?.scarcity && (
+              <div className="pt-12">
+                <hr className="story-rule" />
+                <p className="eyebrow mt-4">The season so far</p>
               </div>
-              <p className="method">Completed weeks only. Win rate is how often a team delivered for the people who picked it; Outs is how many entries it ended.</p>
-            </Section>
-          )}
+            )}
+
+            {insights?.scarcity && (
+              <Story
+                kicker="What's left on the board"
+                method="Counts cover surviving entries only. A team is spent for a player the moment their pick on it locks — you can't pick the same team twice all season."
+              >
+                <BurnMap data={insights.scarcity} />
+              </Story>
+            )}
+
+            {/* Team ledger — how each team has actually treated the people who picked it */}
+            {data.teamStats.length > 0 && (
+              <Section title="Team ledger">
+                <div className="card overflow-hidden">
+                  {/* Every cell carries its own horizontal padding: .eyebrow's 0.18em
+                      tracking makes these headers wide enough that with no gap they
+                      ran together into one "TEAM TIMES PICKED WIN RATE ELIMINATIONS"
+                      string on a phone. Short labels keep four tracked columns inside
+                      a 390px viewport, and the numeric columns are right-aligned so
+                      the figures sit under their own header instead of hugging the
+                      column to their left. */}
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr style={{ background: 'var(--surface-sunken)' }}>
+                        <th className="py-2.5 pl-4 pr-3 text-left eyebrow">Team</th>
+                        <th className="py-2.5 px-3 text-right eyebrow whitespace-nowrap">Picks</th>
+                        <th className="py-2.5 px-3 text-right eyebrow whitespace-nowrap">Win Rate</th>
+                        <th className="py-2.5 pl-3 pr-4 text-right eyebrow whitespace-nowrap">Outs</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {data.teamStats.map((stat) => (
+                        <tr key={stat.team} className="row-hover border-t" style={{ borderColor: 'var(--border)' }}>
+                          <td className="py-2.5 pl-4 pr-3"><TeamChip team={stat.team} showName size={18} /></td>
+                          <td className="py-2.5 px-3 text-right tnum" style={{ color: 'var(--dark)' }}>{stat.times_picked}</td>
+                          <td className="py-2.5 px-3">
+                            <div className="flex items-center justify-end gap-2">
+                              <div className="w-16 rounded-full overflow-hidden hidden sm:block" style={{ background: 'var(--surface-sunken)', height: 6 }}>
+                                <div className="h-full rounded-full" style={{ width: `${stat.win_rate * 100}%`, background: stat.win_rate >= 0.6 ? 'var(--green)' : stat.win_rate >= 0.4 ? 'var(--dark)' : 'var(--red)' }} />
+                              </div>
+                              <span className="font-semibold tnum" style={{ color: stat.win_rate >= 0.6 ? 'var(--green)' : stat.win_rate >= 0.4 ? 'var(--dark)' : 'var(--red)' }}>
+                                {(stat.win_rate * 100).toFixed(0)}%
+                              </span>
+                            </div>
+                          </td>
+                          <td className="py-2.5 pl-3 pr-4 text-right tnum" style={{ color: 'var(--dark)' }}>{stat.eliminations_caused}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <p className="method">Completed weeks only. Win rate is how often a team delivered for the people who picked it; Outs is how many entries it ended.</p>
+              </Section>
+            )}
+            </>
+          ) : null}
 
           {/* Rules */}
           <Section id="rules" title="How It Works">
@@ -442,4 +473,92 @@ function Rule({ n, text }: { n: string; text: string }) {
       <span className="text-sm pt-0.5" style={{ color: 'var(--dark)' }}>{text}</span>
     </div>
   )
+}
+
+const LAST_REGULAR_WEEK = 18
+
+// Schedule for the current week through Week 18, for the final-two module.
+// Weeks already synced into the DB come from there; weeks the admin hasn't
+// synced yet come straight from ESPN (cached for an hour), so the analysis
+// doesn't go blank late in the season.
+async function buildFinalTwo(args: {
+  alive: { id: string; full_name: string }[]
+  week: { id: string; week_number: number; season_year: number }
+  seasonWeeks: { id: string; week_number: number }[]
+  /* eslint-disable-next-line @typescript-eslint/no-explicit-any */
+  seasonPicks: any[]
+  /* eslint-disable-next-line @typescript-eslint/no-explicit-any */
+  allGames: any[]
+  revealedPicks: Record<string, string>
+  now: Date
+}): Promise<FinalTwoModule> {
+  const { computeFinalTwo } = await import('@/lib/finalTwo')
+  const { alive, week, seasonWeeks, seasonPicks, allGames, revealedPicks, now } = args
+
+  const weekNumberById = new Map(seasonWeeks.map((w) => [w.id, w.week_number]))
+  const aliveIds = new Set(alive.map((p) => p.id))
+  // Completed weeks only. The current week's picks arrive separately, and only
+  // once revealed, so a hidden pick never reaches the module.
+  const pastPicks = seasonPicks.filter(
+    (p: { player_id: string; week_id: string }) =>
+      aliveIds.has(p.player_id) && (weekNumberById.get(p.week_id) ?? Infinity) < week.week_number
+  )
+
+  const schedule: { week: number; games: FinalTwoScheduleGame[] }[] = []
+  const missing: number[] = []
+  for (let n = week.week_number; n <= LAST_REGULAR_WEEK; n++) {
+    const w = seasonWeeks.find((x) => x.week_number === n)
+    const games = w ? allGames.filter((g: { week_id: string }) => g.week_id === w.id) : []
+    if (games.length > 0) {
+      schedule.push({
+        week: n,
+        games: games.map((g: { home_team: string; away_team: string; kickoff_central: string | null; result: string | null }) => ({
+          home_team: g.home_team,
+          away_team: g.away_team,
+          kickoff_central: g.kickoff_central,
+          final: !!g.result && g.result !== 'pending',
+        })),
+      })
+    } else {
+      missing.push(n)
+    }
+  }
+
+  if (missing.length > 0) {
+    const { fetchEspnScoreboard, eventCompetitors } = await import('@/lib/espn')
+    const fetched = await Promise.all(
+      missing.map(async (n) => ({ n, events: await fetchEspnScoreboard(week.season_year, n, 3600).catch(() => null) }))
+    )
+    for (const { n, events } of fetched) {
+      if (!events || events.length === 0) continue
+      const games: FinalTwoScheduleGame[] = []
+      for (const e of events) {
+        const c = eventCompetitors(e)
+        if (!c) continue
+        const kick = new Date(e.date)
+        // ESPN parks unscheduled late-season games at 05:00Z (11 PM Central).
+        const tbd = isNaN(kick.getTime()) || (kick.getUTCHours() === 5 && kick.getUTCMinutes() === 0)
+        games.push({
+          home_team: c.home.team.abbreviation,
+          away_team: c.away.team.abbreviation,
+          kickoff_central: tbd ? null : kick.toISOString(),
+          final: !!e.competitions?.[0]?.status?.type?.completed,
+        })
+      }
+      schedule.push({ week: n, games })
+    }
+  }
+
+  const ordered = alive.slice().sort((a, b) => a.full_name.localeCompare(b.full_name)) as [
+    { id: string; full_name: string },
+    { id: string; full_name: string },
+  ]
+  return computeFinalTwo({
+    players: ordered,
+    pastPicks,
+    revealedCurrentPicks: Object.fromEntries(Object.entries(revealedPicks).filter(([id]) => aliveIds.has(id))),
+    currentWeek: week.week_number,
+    schedule,
+    now,
+  })
 }
